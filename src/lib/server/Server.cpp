@@ -1763,9 +1763,11 @@ bool Server::handle_screenshot_hotkey(KeyID id, KeyModifierMask mask)
         return false;
     }
 
+    // On the server's own screen the operating system's screenshot tool must
+    // keep working. The platform hook has already delivered the key to the
+    // desktop, so consume nothing here.
     if (m_active == m_primaryClient) {
-        capture_primary_screenshot();
-        return true;
+        return false;
     }
 
     if (m_active != nullptr && m_active->supports_screenshots()) {
@@ -1778,24 +1780,6 @@ bool Server::handle_screenshot_hotkey(KeyID id, KeyModifierMask mask)
     // works, even though the image stays on that machine.
     LOG_DEBUG("active screen \"%s\" cannot capture screenshots", getName(m_active).c_str());
     return false;
-}
-
-void Server::capture_primary_screenshot()
-{
-    Screenshot screenshot;
-    if (!m_screen->capture_screenshot(screenshot)) {
-        LOG_ERR("could not capture the primary screen: %s", screenshot.error.c_str());
-        return;
-    }
-
-    std::string png;
-    std::string error;
-    if (!encode_png(screenshot, png, error)) {
-        LOG_ERR("could not encode the primary screen screenshot: %s", error.c_str());
-        return;
-    }
-
-    on_screenshot_received(getName(m_primaryClient), png);
 }
 
 namespace {

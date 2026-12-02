@@ -249,9 +249,9 @@ private:
     // change the active screen
     void switchScreen(BaseClientProxy*, std::int32_t x, std::int32_t y, bool forScreenSaver);
 
-    // capture a screenshot on the primary screen or ask the active client
+    // Ask the active client to capture a screenshot. Returns false when the
+    // key must be left for the local desktop's screenshot tool.
     bool handle_screenshot_hotkey(KeyID id, KeyModifierMask mask);
-    void capture_primary_screenshot();
     void publish_screenshot_to_clipboard(const std::string& png_data);
 
     // file transfer helpers
