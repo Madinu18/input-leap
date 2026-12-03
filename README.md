@@ -104,8 +104,12 @@ specific packages.
 
 InputLeap coalesces mouse motion, writes each small message as a single
 packet and, when both sides support it, sends mouse motion over an
-encrypted UDP fast path. See [doc/low-latency.md](doc/low-latency.md)
-for the design, the new options and WiFi tuning advice.
+encrypted UDP fast path. The server sends heartbeats over that path; if the
+client stops acknowledging them, motion automatically falls back to TCP.
+The fast-path session is pinned to the first client endpoint so a
+multi-homed client or a VLAN failover cannot make the server alternate
+between addresses. See [doc/low-latency.md](doc/low-latency.md) for the
+design, the new options and WiFi tuning advice.
 
 Windows-specific issues (Scroll Lock, clipboard after switching screens,
 and the background service) are covered in
@@ -113,12 +117,12 @@ and the background service) are covered in
 
 ## Cross-device screenshots
 
-Press `PrintScreen` (Windows and Linux) or `Command+Shift+3` (macOS) while the
-pointer is on a connected client. InputLeap captures that screen, sends the PNG
-back to the server and stores it in a temporary cache that is pruned
-automatically. On the server's own screen the desktop's screenshot tool keeps
-working as before. See
-[doc/cross-device-screenshots.md](doc/cross-device-screenshots.md) for the
+Press `PrintScreen` or `Win+Shift+S` (Windows), `PrintScreen` (Linux), or
+`Command+Shift+3` (macOS) while the pointer is on a connected client. InputLeap
+captures that screen, sends the PNG back to the server and stores it in a
+temporary cache that is pruned automatically. On the server's own screen the
+native screenshot tool handles the shortcut; InputLeap does not intercept it.
+See [doc/cross-device-screenshots.md](doc/cross-device-screenshots.md) for the
 storage locations, retention rules and platform notes.
 
 ## Cross-device file transfer
@@ -127,7 +131,9 @@ While dragging a file, InputLeap shows a line on each screen edge that faces
 another machine. Move the file onto the line and drop it: the file is sent to
 the other machine's Downloads folder, and a small progress window appears on
 both sides. Transfers work from server to client and from client to server.
-See [doc/file-transfer.md](doc/file-transfer.md) for the details.
+Received payloads are released after the file is written, so a large drop does
+not stay in memory. See [doc/file-transfer.md](doc/file-transfer.md) for the
+details.
 
 ## FAQ - Frequently Asked Questions
 
@@ -190,6 +196,25 @@ Changes in this fork on top of upstream Input Leap, newest first.
 
 ### Unreleased
 
+- **fix: keep the native screenshot shortcut on the server screen**
+  `PrintScreen` and `Win+Shift+S` now reach the desktop screenshot tool when
+  the pointer is on the server, instead of being consumed by InputLeap.
+  Cross-device screenshots still work when the pointer is on a client.
+- **fix: fall back to TCP when the UDP fast path stalls**
+  The server now heartbeats the UDP session and the client acknowledges the
+  newest sequence. If acknowledgements stop, motion falls back to TCP, which
+  removes the cursor rubber-banding seen on lossy VLANs. Sessions are also
+  pinned to the first client endpoint to stop multi-homed clients from
+  alternating source addresses.
+- **fix: release received file payloads after a drop**
+  Large drag-and-drop payloads no longer stay in RAM after they are written
+  to the destination directory.
+- **fix: keep a small entry margin on secondary screens**
+  Entering a client exactly on its edge made small jitter bounce straight
+  back; the entry point is now a few pixels inside the screen.
+- **fix: use virtual-screen coordinates for the Windows centre warp**
+  The cursor is parked at the centre of the virtual desktop instead of the
+  primary monitor, which avoids jumps on multi-monitor setups.
 - **feat: cross-device file transfer**
   Dragging files onto the glowing screen-edge line sends them to the
   neighbouring machine's Downloads folder. Transfers work in both directions,

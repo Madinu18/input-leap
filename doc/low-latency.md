@@ -52,11 +52,18 @@ UDP channel instead of TCP:
   it over the existing TLS control channel.
 * The client sends a heartbeat every 250 ms. The server learns the
   client's UDP endpoint from the heartbeat and starts sending motion
-  datagrams to it.
+  datagrams to it. The session is pinned to that first endpoint; a new
+  endpoint is accepted only after the old one has been silent for a full
+  second.
 * Every datagram is encrypted and authenticated with AES-128-GCM. A
   sequence number prevents replay and duplicate application.
-* If heartbeats stop for one second, the server automatically falls back
-  to TCP. When they resume, it switches back.
+* The server also sends heartbeats. The client acknowledges the newest
+  sequence it received in its own heartbeat. If the server sees no
+  acknowledgement progress for 0.75 seconds while motion is pending, it
+  falls back to TCP. The client falls back if it stops receiving server
+  heartbeats for one second.
+* While a session is in fallback, server heartbeats continue to probe the
+  path. When acknowledgements advance again, UDP motion resumes.
 
 Buttons, keys, the wheel and clipboard data always use TCP. Only
 disposable absolute motion (and accumulated relative motion) uses UDP.
@@ -103,6 +110,7 @@ offset  size  field
 12      4     sequence number
 16      4     nonce salt
 20      8     payload: x and y as signed 32-bit integers
+              (heartbeats use x as the last received motion sequence, y is 0)
 28      16    AES-128-GCM authentication tag
 ```
 
@@ -111,10 +119,13 @@ GCM nonce is the four-byte salt followed by the eight-byte sequence
 number. A receiver must drop packets whose sequence number is not
 greater than the last accepted one (replay and duplicate protection).
 
-The client sends a heartbeat every 250 ms. The server considers the
-session active while a heartbeat has arrived within the last second and
-falls back to TCP otherwise. Each direction has its own sequence space:
-heartbeats are numbered by the client, motion by the server.
+Both sides send a heartbeat every 250 ms. The server considers the session
+active while a client heartbeat has arrived within the last second. The
+client heartbeat's payload carries the last motion sequence it received;
+the server uses that acknowledgement to detect a stalled server-to-client
+path and falls back to TCP after 0.75 seconds without progress. Each
+direction has its own sequence space: client heartbeats are numbered by the
+client, server heartbeats and motion by the server.
 
 ## Options
 
