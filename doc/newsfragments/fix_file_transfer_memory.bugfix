@@ -1,0 +1,1 @@
+Release received file payloads and drag metadata after a transfer so large drops do not stay in memory.

@@ -90,6 +90,8 @@ Client::Client(IEventQueue* events, const std::string& name, const NetworkAddres
 
     m_events->add_handler(EventType::CLIENT_FAST_PATH_MOTION, get_event_target(),
                           [this](const auto& e){ handle_fast_path_motion(e); });
+    m_events->add_handler(EventType::CLIENT_FAST_PATH_UNHEALTHY, get_event_target(),
+                          [this](const auto& e){ handle_fast_path_unhealthy(); });
 
     m_transferSender = std::make_unique<FileTransferSender>(m_events, this);
     m_events->add_handler(EventType::TRANSFER_FILES_DROPPED,
@@ -121,6 +123,7 @@ Client::~Client()
     m_events->remove_handler(EventType::SCREEN_SUSPEND, get_event_target());
     m_events->remove_handler(EventType::SCREEN_RESUME, get_event_target());
     m_events->remove_handler(EventType::CLIENT_FAST_PATH_MOTION, get_event_target());
+    m_events->remove_handler(EventType::CLIENT_FAST_PATH_UNHEALTHY, get_event_target());
     m_events->remove_handler(EventType::TRANSFER_FILES_DROPPED,
                              m_screen->get_event_target());
     m_events->remove_handler(EventType::TRANSFER_SEND_OFFER, this);
@@ -459,9 +462,9 @@ void Client::mouseMove(std::int32_t x, std::int32_t y)
     // While the UDP fast path is delivering motion, ignore motion that
     // arrives over TCP. The two transports are not ordered relative to
     // each other, so applying both could move the cursor backwards during
-    // the switch. The server falls back to TCP after one second without
-    // heartbeats, which matches this timeout.
-    if (current_time_seconds() - m_fastPathLastMotion < 1.0) {
+    // the switch. Keep the grace short so a stalled UDP path falls back to
+    // TCP quickly on lossy links.
+    if (current_time_seconds() - m_fastPathLastMotion < 0.5) {
         return;
     }
     m_screen->mouseMove(x, y);
@@ -469,7 +472,7 @@ void Client::mouseMove(std::int32_t x, std::int32_t y)
 
 void Client::mouseRelativeMove(std::int32_t dx, std::int32_t dy)
 {
-    if (current_time_seconds() - m_fastPathLastMotion < 1.0) {
+    if (current_time_seconds() - m_fastPathLastMotion < 0.5) {
         return;
     }
     m_screen->mouseRelativeMove(dx, dy);
@@ -514,6 +517,15 @@ void Client::handle_fast_path_motion(const Event& event)
     else {
         m_screen->mouseMove(info.x, info.y);
     }
+}
+
+void Client::handle_fast_path_unhealthy()
+{
+    LOG_WARN("UDP fast path is not delivering server heartbeats; falling back to TCP");
+    if (m_stream != nullptr) {
+        ProtocolUtil::writef(m_stream, kMsgDFastPath, static_cast<std::uint8_t>(0));
+    }
+    stop_fast_path();
 }
 
 void Client::mouseWheel(std::int32_t xDelta, std::int32_t yDelta)
@@ -996,6 +1008,10 @@ void Client::write_to_drop_dir_thread()
 
     DropHelper::writeToDir(m_screen->getDropTarget(), m_dragFileList,
                     m_receivedFileData);
+
+    // The received file is on disk now; do not keep the whole payload in RAM.
+    std::string().swap(m_receivedFileData);
+    m_expectedFileSize = 0;
 }
 
 void Client::dragInfoReceived(std::uint32_t fileNum, std::string data)

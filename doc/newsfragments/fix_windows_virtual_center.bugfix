@@ -1,0 +1,1 @@
+Use virtual-screen coordinates for the Windows centre warp so multi-monitor cursor jumps and bogus motion deltas stop.

@@ -1726,8 +1726,12 @@ MSWindowsScreen::updateScreenShape()
     m_h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     m_x = GetSystemMetrics(SM_XVIRTUALSCREEN);
     m_y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    m_xCenter = GetSystemMetrics(SM_CXSCREEN) >> 1;
-    m_yCenter = GetSystemMetrics(SM_CYSCREEN) >> 1;
+    // Keep the centre in virtual-screen coordinates. Using the primary
+    // monitor size alone puts the centre in the wrong place when the primary
+    // monitor does not start at (0, 0), which makes the centre-warp produce
+    // bogus motion and visible cursor jumps on multi-monitor setups.
+    m_xCenter = m_x + (m_w >> 1);
+    m_yCenter = m_y + (m_h >> 1);
 
     // check for multiple monitors
     m_multimon = (m_w != GetSystemMetrics(SM_CXSCREEN) ||

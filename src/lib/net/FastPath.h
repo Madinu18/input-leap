@@ -75,18 +75,24 @@ private:
         std::array<std::uint8_t, 16> key{};
         ArchNetAddress endpoint = nullptr;
         double last_heartbeat = 0.0;
+        double last_ack_time = 0.0;
         std::uint32_t last_seq = 0;
         std::uint32_t tx_seq = 0;
+        std::uint32_t client_ack = 0;
         bool has_seq = false;
+        bool has_ack = false;
+        bool fallback = false;
     };
 
     void receive_loop();
     void handle_packet(const std::uint8_t* data, std::size_t len, ArchNetAddress from);
+    void send_heartbeats(double now);
 
     ArchSocket socket_ = nullptr;
     int port_ = 0;
     std::atomic<bool> running_{false};
     Thread* thread_ = nullptr;
+    double last_heartbeat_sent_ = 0.0;
     mutable std::mutex mutex_;
     std::map<std::uint32_t, Session> sessions_;
 };
@@ -122,6 +128,8 @@ private:
     std::uint32_t seq_ = 0;
     std::uint32_t last_rx_seq_ = 0;
     bool has_rx_seq_ = false;
+    double last_server_packet_ = 0.0;
+    bool unhealthy_reported_ = false;
 };
 
 } // namespace inputleap

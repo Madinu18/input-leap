@@ -1,0 +1,1 @@
+Fall back to TCP when the UDP fast path stops acknowledging server heartbeats, and pin the session to the first client endpoint.

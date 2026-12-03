@@ -291,6 +291,7 @@ bool FastPathServer::create_session(std::uint32_t& session_id,
 
     Session session;
     session.key = new_key;
+    session.last_ack_time = current_time_seconds();
     sessions_[id] = session;
 
     session_id = id;
@@ -334,6 +335,19 @@ bool FastPathServer::send_motion(std::uint32_t session_id, std::int32_t x,
     }
 
     Session& session = index->second;
+
+    const double now = current_time_seconds();
+    if (session.has_ack && session.tx_seq > session.client_ack &&
+        (now - session.last_ack_time) > 0.75) {
+        if (!session.fallback) {
+            session.fallback = true;
+            LOG_DEBUG("UDP fast path stalled; falling back to TCP");
+        }
+    }
+    if (session.fallback) {
+        return false;
+    }
+
     ++session.tx_seq;
 
     std::uint8_t packet[kPacketSize];
@@ -350,11 +364,43 @@ bool FastPathServer::send_motion(std::uint32_t session_id, std::int32_t x,
     }
 }
 
+void FastPathServer::send_heartbeats(double now)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& entry : sessions_) {
+        Session& session = entry.second;
+        if (session.endpoint == nullptr ||
+            (now - session.last_heartbeat) >= kSessionTimeout) {
+            continue;
+        }
+
+        ++session.tx_seq;
+        std::uint8_t packet[kPacketSize];
+        if (!encrypt_packet(session.key, kTypeHeartbeat, entry.first,
+                            session.tx_seq, 0, 0, packet)) {
+            continue;
+        }
+
+        try {
+            ARCH->sendTo(socket_, packet, kPacketSize, session.endpoint);
+        }
+        catch (XArchNetwork&) {
+            // The next heartbeat will try again.
+        }
+    }
+}
+
 void FastPathServer::receive_loop()
 {
     std::vector<std::uint8_t> buffer(2048);
 
     while (running_) {
+        const double now = current_time_seconds();
+        if ((now - last_heartbeat_sent_) >= kHeartbeatInterval) {
+            send_heartbeats(now);
+            last_heartbeat_sent_ = now;
+        }
+
         IArchNetwork::PollEntry entry;
         entry.m_socket = socket_;
         entry.m_events = IArchNetwork::kPOLLIN;
@@ -418,14 +464,41 @@ void FastPathServer::handle_packet(const std::uint8_t* data, std::size_t len,
     if (session.has_seq && static_cast<std::int32_t>(seq - session.last_seq) <= 0) {
         return;
     }
+
+    // Pin the session to the first endpoint that completes a handshake. A
+    // multi-homed client or a VLAN failover can otherwise make the server
+    // alternate between source addresses, so half the motion is sent to an
+    // address the client is not listening on. Accept a new endpoint only
+    // after the old one has been silent for a full session timeout.
+    const double now = current_time_seconds();
+    if (session.endpoint != nullptr && !ARCH->isEqualAddr(session.endpoint, from)) {
+        if ((now - session.last_heartbeat) < kSessionTimeout) {
+            return;
+        }
+        ARCH->closeAddr(session.endpoint);
+        session.endpoint = nullptr;
+    }
+
     session.has_seq = true;
     session.last_seq = seq;
-    session.last_heartbeat = current_time_seconds();
+    session.last_heartbeat = now;
 
-    if (session.endpoint != nullptr) {
-        ARCH->closeAddr(session.endpoint);
+    if (session.endpoint == nullptr) {
+        session.endpoint = ARCH->copyAddr(from);
     }
-    session.endpoint = ARCH->copyAddr(from);
+
+    if (data[5] == kTypeHeartbeat) {
+        const std::uint32_t ack = get_u32(payload);
+        if (!session.has_ack || ack != session.client_ack) {
+            session.client_ack = ack;
+            session.has_ack = true;
+            session.last_ack_time = now;
+        }
+        if (session.fallback && session.tx_seq - session.client_ack <= 1) {
+            session.fallback = false;
+            LOG_DEBUG("UDP fast path recovered; resuming UDP motion");
+        }
+    }
 }
 
 FastPathClient::FastPathClient(IEventQueue* events, const EventTarget* target,
@@ -456,6 +529,7 @@ FastPathClient::FastPathClient(IEventQueue* events, const EventTarget* target,
         }
 
         running_ = true;
+        last_server_packet_ = current_time_seconds();
         thread_ = new Thread([this]() { receive_loop(); });
     }
     catch (XBase& e) {
@@ -492,7 +566,8 @@ void FastPathClient::send_heartbeat()
 {
     std::uint8_t packet[kPacketSize];
     ++seq_;
-    if (!encrypt_packet(key_, kTypeHeartbeat, session_id_, seq_, 0, 0, packet)) {
+    if (!encrypt_packet(key_, kTypeHeartbeat, session_id_, seq_,
+                        static_cast<std::int32_t>(last_rx_seq_), 0, packet)) {
         return;
     }
 
@@ -517,6 +592,11 @@ void FastPathClient::receive_loop()
         if (now >= next_heartbeat) {
             send_heartbeat();
             next_heartbeat = now + kHeartbeatInterval;
+        }
+
+        if (!unhealthy_reported_ && (now - last_server_packet_) >= kSessionTimeout) {
+            unhealthy_reported_ = true;
+            events_->add_event(EventType::CLIENT_FAST_PATH_UNHEALTHY, target_);
         }
 
         IArchNetwork::PollEntry entry;
@@ -574,6 +654,7 @@ void FastPathClient::handle_packet(const std::uint8_t* data, std::size_t len)
     }
     has_rx_seq_ = true;
     last_rx_seq_ = seq;
+    last_server_packet_ = current_time_seconds();
 
     const std::uint8_t type = data[5];
     if (type != kTypeMotionAbs && type != kTypeMotionRel) {

@@ -776,6 +776,14 @@ bool ClientProxy1_6::recv_fast_path_request()
         return false;
     }
 
+    if (version == 0) {
+        if (m_fastPathSession != 0) {
+            m_server->remove_fast_path_session(m_fastPathSession);
+            m_fastPathSession = 0;
+        }
+        return true;
+    }
+
     if (version != 1 || !m_server->udp_enabled()) {
         return true;
     }

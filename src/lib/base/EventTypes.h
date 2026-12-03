@@ -304,6 +304,9 @@ enum class EventType : std::uint32_t {
     /// Mouse motion received over the UDP fast path.
     CLIENT_FAST_PATH_MOTION,
 
+    /// The UDP fast path stopped delivering server heartbeats.
+    CLIENT_FAST_PATH_UNHEALTHY,
+
     /// The total number of known event types.
     EVENT_COUNT,
 };

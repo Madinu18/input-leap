@@ -219,6 +219,7 @@ private:
                          const std::array<std::uint8_t, 16>& key);
     void stop_fast_path();
     void handle_fast_path_motion(const Event&);
+    void handle_fast_path_unhealthy();
 
 public:
     bool m_mock;

@@ -2183,15 +2183,12 @@ Server::sendDragInfo(BaseClientProxy* newScreen)
     std::uint32_t fileCount = DragInformation::setupDragInfo(m_dragFileList, infoString);
 
 	if (fileCount > 0) {
-		char* info = nullptr;
-		size_t size = infoString.size();
-		info = new char[size];
-		memcpy(info, infoString.c_str(), size);
+		const size_t size = infoString.size();
 
 		LOG_DEBUG2("sending drag information to client");
-		LOG_DEBUG3("dragging file list: %s", info);
+		LOG_DEBUG3("dragging file list: %s", infoString.c_str());
 		LOG_DEBUG3("dragging file list string size: %zi", size);
-		newScreen->sendDragInfo(fileCount, info, size);
+		newScreen->sendDragInfo(fileCount, infoString.data(), size);
 	}
 }
 
@@ -2398,6 +2395,10 @@ void Server::write_to_drop_dir_thread()
 
 	DropHelper::writeToDir(m_screen->getDropTarget(), m_fakeDragFileList,
 					m_receivedFileData);
+
+	// The received file is on disk now; do not keep the whole payload in RAM.
+	std::string().swap(m_receivedFileData);
+	m_expectedFileSize = 0;
 }
 
 bool
