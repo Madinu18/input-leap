@@ -806,6 +806,14 @@ void Server::avoidJumpZone(BaseClientProxy* dst, EDirection dir, std::int32_t& x
 	float t = mapToFraction(dst, dir, x, y);
 	std::int32_t z = getJumpZoneSize(dst);
 
+    // Secondary clients report no local jump zone, but entering exactly on
+    // their edge makes a single pixel of jitter look like motion back across
+    // the border. Keep a small margin so the cursor does not bounce between
+    // the two screens.
+    if (dst != m_primaryClient && z < 16) {
+        z = 16;
+    }
+
 	// move in far enough to avoid the jump zone.  if entering a side
 	// that doesn't have a neighbor (i.e. an asymmetrical side) then we
 	// don't need to move inwards because that side can't provoke a jump.
